@@ -121,8 +121,11 @@ app.get("/api/items", function getItems(req, res) {
     // Intentionally vulnerable: user input becomes part of the SQL.
     const sql =
         "SELECT id, name, location FROM items " +
-        "WHERE instr(lower(name), lower('" + term + "')) > 0 " +
-        "OR instr(lower(location), lower('" + term + "')) > 0 " +
+        "WHERE NOT EXISTS (" +
+            "SELECT 1 FROM claims WHERE claims.item_id = items.id " +
+            "AND claims.status = 'approved'" +
+        ") AND (instr(lower(name), lower('" + term + "')) > 0 " +
+        "OR instr(lower(location), lower('" + term + "')) > 0) " +
         "ORDER BY id DESC";
 
     const items = db.prepare(sql).all();
@@ -223,16 +226,26 @@ app.post("/logout", requireLogin, requireCsrfToken, function signOut(req, res, n
     })
 })
 
+function hasApprovedClaim(itemId) {
+    return Boolean(db.prepare(`
+        SELECT 1 FROM claims WHERE item_id = ? AND status = 'approved'
+    `).get(itemId));
+}
+
 //route for claim an item
 app.get("/items/:id/claim", requireLogin, function showClaimPage(req, res) {
     const item = db.prepare(`
-        SELECT name, location
+        SELECT id, name, location
         FROM items
         WHERE id = ?
     `).get(req.params.id);
 
     if (!item) {
         return res.status(404).send("Item not found.");
+    }
+
+    if (hasApprovedClaim(item.id)) {
+        return res.status(409).send("This item has already been claimed.");
     }
 
     return sendFormPage(req, res, "claim-item.html", item.name + " — " + item.location);
@@ -253,6 +266,10 @@ app.post("/items/:id/claim", requireLogin, requireCsrfToken, function submitClai
 
     if (!item) {
         return res.status(404).send("Item not found.");
+    }
+
+    if (hasApprovedClaim(item.id)) {
+        return res.status(409).send("This item has already been claimed.");
     }
 
     // The claims table allows one claim per student for each item.
