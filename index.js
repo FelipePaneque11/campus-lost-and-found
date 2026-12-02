@@ -86,6 +86,13 @@ function escapeHtmlText(text){
         .replaceAll(">", "&gt;");
 }
 
+function isItemClaimed(itemId) {
+    return Boolean(db.prepare(`
+        SELECT 1 FROM claims
+        WHERE item_id = ? AND status = 'approved'
+    `).get(itemId));
+}
+
 async function sendFormPage(req, res, filename, itemSummary = "") {
     if (!req.session.csrfToken) {
         req.session.csrfToken = randomBytes(32).toString("hex");
@@ -134,8 +141,12 @@ app.get("/api/items", function getItems(req,res){
     const query = db.prepare(`
         SELECT id, name, location
         FROM items
-        WHERE instr(lower(name), lower(?)) > 0
-           OR instr(lower(location), lower(?)) > 0
+        WHERE NOT EXISTS (
+            SELECT 1 FROM claims
+            WHERE claims.item_id = items.id AND claims.status = 'approved'
+        )
+        AND (instr(lower(name), lower(?)) > 0
+             OR instr(lower(location), lower(?)) > 0)
         ORDER BY id DESC
     `);
 
@@ -253,6 +264,10 @@ app.get("/items/:id/claim", requireLogin, function showClaimPage(req, res) {
         return res.status(404).send("Item not found.");
     }
 
+    if (isItemClaimed(req.params.id)) {
+        return res.status(409).send("This item has already been claimed.");
+    }
+
     return sendFormPage(req, res, "claim-item.html", item.name + " — " + item.location);
 });
 
@@ -271,6 +286,10 @@ app.post("/items/:id/claim", requireLogin, requireCsrfToken, function submitClai
 
     if (!item) {
         return res.status(404).send("Item not found.");
+    }
+
+    if (isItemClaimed(item.id)) {
+        return res.status(409).send("This item has already been claimed.");
     }
 
     // The claims table allows one claim per student for each item.
